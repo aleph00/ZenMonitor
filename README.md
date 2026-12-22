@@ -2,7 +2,7 @@
 
 Projet de démon Python de surveillance **strictement passive** de trois batteries Zendure (SolarFlow 2400 AC+ avec sa batterie intégrée et deux AB3000L), avec publication des diagnostics dans Domoticz.
 
-**Statut : spécification pour Codex ; aucune implémentation demandée à ce stade.**
+**Première version de diagnostic.** Voir [l’installation sur le serveur domotique Mageia 10](INSTALL.md), le [guide d’utilisation](UTILISATION.md) et le [rapport d'observation MQTT](OBSERVATION_MQTT.md). Les champs MQTT non confirmés sont désactivés dans l'exemple, notamment la tension de pack et le statut de calibration.
 
 ## 1. Objectifs et contraintes
 
@@ -11,8 +11,8 @@ Projet de démon Python de surveillance **strictement passive** de trois batteri
 - Intégrer séparément les Ah et les Wh entrants/sortants, les cycles complets équivalents, la puissance DC et les données de température et de cellules.
 - Publier des valeurs de diagnostic dans Domoticz à cadence réduite ; l'historisation Grafana existante en bénéficiera.
 - **Ne jamais piloter Zendure** : aucune écriture de commande HTTP ou MQTT, aucune modification du HEMS, des ACL, de Mosquitto ou de pvrouter. ZenMonitor ne doit pas être une dépendance de la régulation.
-- Conception KISS : Python, paho-mqtt, SQLite, fichiers TOML, service systemd sous Mageia Linux. Pas de Home Assistant, Docker, Node-RED, Snap, ni cloud.
-- Aucun identifiant réel d'appareil, adresse privée ou mot de passe dans le dépôt public. Les secrets, captures réelles, bases SQLite et configurations personnelles doivent rester hors Git.
+- Conception KISS : Python, paho-mqtt, état JSON, configuration TOML, service systemd sous Mageia Linux. Pas de Home Assistant, Docker, Node-RED, Snap, ni cloud.
+- Aucun identifiant réel d'appareil, adresse privée ou mot de passe dans le dépôt public. Les secrets, captures réelles, instantanés et configurations personnelles doivent rester hors Git.
 
 Documentation de référence : https://github.com/Zendure/zenSDK et https://github.com/Zendure/zenSDK/blob/main/docs/en_properties.md . Attention : les schémas Zendure ont déjà changé sans documentation (firmware 2.0.4 vers 2.0.5). Observer les messages réels d'abord.
 
@@ -25,7 +25,8 @@ Documentation de référence : https://github.com/Zendure/zenSDK et https://gith
 - Capacité nominale batterie intégrée : 50 Ah / 2400 Wh. Deux AB3000L : 60 Ah / 2880 Wh chacune. Capacités effective et nominale configurables par pack (170 Ah et 8160 Wh au total avant vieillissement).
 - Les topics MQTT peuvent fournir des valeurs **déjà converties**. Documenter les unités avant toute intégration.
 - Ne pas supposer de messages périodiques : après des firmwares récents, un même état peut ne pas être republié. Ignorer les paquets retained périmés comme déclencheurs de nouvelle intégration.
-- Une vérification manuelle et ponctuelle via l'API GET /properties/report est autorisée pendant l'investigation des unités, mais pas de boucle HTTP dans le démon.
+- Au démarrage du démon, **un seul `GET /properties/report` local** est autorisé pour lire les SoC des trois packs en une requête. Utiliser l'adresse configurée localement et un délai d'attente borné. Aucune nouvelle tentative, interrogation périodique ou lecture HTTP à la reconnexion MQTT.
+- Le mode observation reste limité à la souscription MQTT. Une vérification manuelle ponctuelle par `GET /properties/report` reste autorisée pour contrôler les unités.
 
 Champs du JSON brut utiles : packData[].sn, socLevel, batcur, totalVol, power, state, maxTemp, minVol, maxVol, softVersion ; au niveau appareil : packNum, electricLevel, packState, socStatus.
 
@@ -60,7 +61,7 @@ Ne **jamais** écraser continuellement le SoC intégré avec socLevel : l'object
 
 ### À l'arrêt du démon
 
-Lors d'un SIGTERM/SIGINT, sauvegarder atomiquement dans SQLite, pour **chaque SN** :
+Lors d'un SIGTERM/SIGINT, sauvegarder atomiquement dans `state.json`, pour **chaque SN** :
 
 - SoC estimé, Ah restants et capacité effective ;
 - **dernier SoC socLevel fourni par Zendure**, avec son horodatage et son statut de fraîcheur ;
@@ -69,11 +70,15 @@ Lors d'un SIGTERM/SIGINT, sauvegarder atomiquement dans SQLite, pour **chaque SN
 
 Faire aussi des checkpoints périodiques (perte brutale d'alimentation possible). La sauvegarde en arrêt propre ne suffit pas. Ne jamais intégrer artificiellement des secondes sans mesures.
 
-### Au redémarrage
+### Au démarrage et au redémarrage
 
-Attendre un **socLevel Zendure fraîchement reçu** pour chaque pack ; ne pas utiliser un paquet retained ancien comme preuve du SoC actuel.
+Dans la réponse au GET de démarrage, associer chaque `packData[].socLevel` à son `sn`. Accepter uniquement un SoC frais de 0 à 100 % pour un SN configuré et présent une seule fois. Ne jamais substituer le SoC global `electricLevel` au SoC individuel.
 
-Comparer le SoC Zendure frais à celui sauvegardé **pack par pack** :
+Si la lecture échoue ou reste incomplète, attendre un `socLevel` MQTT frais pour les seuls packs concernés, sans extrapolation. Un ancien message retenu ne prouve pas le SoC actuel. Appliquer la décision de reprise une seule fois par pack. Une réponse HTTP tardive ne doit pas écraser un SoC MQTT frais déjà reçu.
+
+Au premier démarrage sans sauvegarde, initialiser provisoirement le SoC et les Ah restants de chaque pack à partir de son SoC frais et de sa capacité effective, avec la qualité `uncalibrated`. L'intégration attend des mesures MQTT valides.
+
+En présence d'une sauvegarde, comparer le SoC Zendure frais à celui sauvegardé **pack par pack** :
 
 1. **Si identique** : reprendre le SoC coulombmétrique et les Ah restants sauvegardés, sans les recaler sur Zendure.
 2. **Si différent** : initialiser **provisoirement** le SoC et les Ah restants du pack depuis le nouveau SoC Zendure, avec statut uncalibrated/uncertain et trace du recalage.
@@ -94,7 +99,7 @@ Détecter l'entrée et la sortie de calibration à l'aide de socStatus, sans jam
 - charge_remaining_Ah = effective_capacity_Ah ;
 - soc_est_percent = 100 ;
 - qualité valid ;
-- cause, date, preuves du recalage consignées dans SQLite.
+- cause, date, preuves du recalage consignées dans `state.json`.
 
 Exiger des informations concordantes pour chaque pack concerné : état de calibration puis fin, données individuelles fraîches et SoC de pack à 100 %, si possible courant final compatible avec une fin de charge. Le seul SoC global electricLevel=100, ou un 100 % fugitif, ne suffit pas.
 
@@ -117,7 +122,7 @@ Exposer également EFC_discharge = discharged_Ah / effective_capacity_Ah pour di
 **Le fichier config.toml permet par SN : initial_cycles_efc, nominal_capacity_Ah, effective_capacity_Ah**, ainsi que des cumuls historiques Ah_en_charge/Ah_en_décharge facultatifs (initialement 0). Les valeurs des cycles initiaux **seront calculées séparément à partir de l'historique déjà disponible puis renseignées ultérieurement**.
 
 - Séparer explicitement cycles historiques initiaux et cycles accumulés par ZenMonitor.
-- Une modification des paramètres initiaux ne doit pas doubler les cycles déjà enregistrés dans SQLite : définir une règle claire de réconciliation et de migration.
+- Une modification des paramètres initiaux ne doit pas doubler les cycles déjà enregistrés dans `state.json` : définir une règle claire de réconciliation et de migration.
 - En cas de changement de capacité effective, conserver les Ah physiques et le compteur EFC déjà acquis ; normaliser les flux futurs à la nouvelle capacité et journaliser le changement.
 - Les trous de mesure entraînent une incertitude sur le nombre réel de cycles.
 
@@ -128,6 +133,7 @@ Par pack, prévoir au minimum : SoC intégré, SoC Zendure, écart en points, co
 Au niveau global : SoC pondéré par capacité effective, somme des puissances DC signées, dispersion des SoC indépendants, différence avec electricLevel Zendure, présence des packs, statut de calibration et état de la télémétrie.
 
 - Publication vers domoticz/in via messages de mise à jour des IDX configurés manuellement ; ne pas créer d'équipements Domoticz automatiquement.
+- [Simulation Domoticz](UTILISATION.md#domoticz) avec `enabled = false` et `debug = true`. Journaliser les messages retenus par les règles de publication sans appeler MQTT pour les envoyer.
 - Ne publier que sur variation significative ou rappel périodique (300 s par défaut), sans arrondir l'intégrateur interne.
 - Ne pas remplacer une donnée absente par zéro. Publier ou afficher l'état de validité.
 - Ne pas multiplier inutilement les périphériques : sorties activables par groupe de mesures.
@@ -136,11 +142,13 @@ Au niveau global : SoC pondéré par capacité effective, somme des puissances D
 ## 8. Livrables Codex et validation
 
 1. Phase initiale **observation / diagnostic** des topics MQTT et unités, avec rapport avant implémentation.
-2. Implémentation testable en modules pour décodage, intégration, persistance SQLite et publication Domoticz.
+2. Implémentation testable en modules pour décodage, intégration, persistance JSON et publication Domoticz.
 3. config.example.toml avec trois packs fictifs et IDX fictifs, fichier réel config.toml ignoré par Git ; .gitignore strict.
-4. Service systemd et instructions de déploiement sous Mageia Linux, journaux journald.
+4. Service systemd sur le serveur domotique Mageia 10, exécutable sous `/opt/zenmonitor/bin`, Python système et paquets RPM. Dépendances et déploiement dans `INSTALL.md`, journaux dans journald.
 5. Tests unitaires et lecteur de captures MQTT anonymisées **hors broker de production**.
 
 Cas de test obligatoires : +10 A pendant 1 h sur 50 Ah = +20 points ; -10 A pendant 1 h sur 60 Ah = -16,67 points ; courants opposés entre packs ; charge interne à puissance AC nulle ; messages retenus, non périodiques et obsolètes ; packs permutés ; sauvegarde/reprise avec SoC Zendure égal puis différent ; arrêt brutal ; calibration complète 100 % ; pas de remise à zéro ou double comptage des cycles au recalage ou au redémarrage ; changement de capacité ; publication Domoticz parcimonieuse.
+
+Pour la lecture de démarrage, simuler hors réseau une réponse complète avec packs permutés, une réponse partielle, un délai dépassé et une réponse tardive après réception MQTT. Vérifier la reprise indépendante par SN, la limite d'une requête par démarrage et l'absence de requête à la reconnexion MQTT.
 
 **Succès = trois SoC individuels indépendants, persistants et auditables, des cycles EFC conservés par pack et aucun impact sur la régulation de la maison.**

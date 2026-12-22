@@ -1,0 +1,63 @@
+# Sur le serveur, copier dans /etc/zenmonitor/config.toml. Les chevrons indiquent des valeurs à remplacer.
+[mqtt]
+host = "localhost"
+port = 1883
+device = "<appareil>"
+# username = ""
+# password = ""
+
+[monitor]
+# solarflow_host = "nom-local"  # active l'unique lecture HTTP au démarrage
+http_timeout = 4
+state_file = "/var/lib/zenmonitor/state.json"
+checkpoint_seconds = 60
+max_hold_seconds = 60  # hypothèse à vérifier sur des captures plus longues
+soc_fresh_seconds = 900
+efficiency = 1.0
+confirmation_seconds = 30
+end_current_A = 2.0
+
+# Activer chaque champ seulement après vérification sur MQTT.
+# Les noms ci-dessous illustrent le format attendu.
+[fields]
+# soc = "socLevel"           # % individuel
+# voltage = "totalVol"       # tension du pack
+# voltage_scale = 1.0        # multiplicateur vers V, obligatoire avec voltage
+# state = "state"            # 0 / 1 / 2
+# temperature = "maxTemp"    # décalage ci-dessous à vérifier
+# temperature_offset = -273.1
+# calibration = "socStatus"  # 1 puis 0 au niveau appareil
+
+[packs.interne]
+sn = "<interne>"
+nominal_capacity_Ah = 50
+effective_capacity_Ah = 50
+initial_cycles_efc = 0
+
+[packs.extension_a]
+sn = "<extension_a>"
+nominal_capacity_Ah = 60
+effective_capacity_Ah = 60
+initial_cycles_efc = 0
+
+[packs.extension_b]
+sn = "<extension_b>"
+nominal_capacity_Ah = 60
+effective_capacity_Ah = 60
+initial_cycles_efc = 0
+
+[domoticz]
+enabled = false
+debug = false  # true pour journaliser les messages, garder enabled = false pour simuler
+reminder_seconds = 300
+min_interval_seconds = 10
+# IDX fictifs. Remplacer ou retirer chaque ligne avant activation.
+[domoticz.idx]
+"interne.soc" = 90001
+"interne.quality" = 90002
+"extension_a.soc" = 90003
+"extension_b.soc" = 90004
+# Cycles EFC cumulés par batterie, historique initial compris.
+"interne.cycles_efc" = 90005
+"extension_a.cycles_efc" = 90006
+"extension_b.cycles_efc" = 90007

@@ -1,0 +1,28 @@
+[Unit]
+Description=ZenMonitor - diagnostic passif des batteries Zendure
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zenmonitor
+Group=zenmonitor
+StateDirectory=zenmonitor
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/zenmonitor
+ExecStart=/opt/zenmonitor/bin/zenmonitor -c /etc/zenmonitor/config.toml run
+Restart=on-failure
+RestartSec=60s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
