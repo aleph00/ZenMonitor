@@ -1,6 +1,7 @@
 """Unique sortie réseau de données. Le topic n'est pas configurable."""
 import json
 import logging
+from decimal import Decimal, ROUND_HALF_UP
 
 from .config import check
 
@@ -13,7 +14,18 @@ PACK = COMMON | {
     "current_A", "voltage_V", "temperature_C", "state", "min_V", "max_V",
     "delta_mV", "reported_W", "charged_Ah", "discharged_Ah", "charged_Wh",
     "discharged_Wh", "cycles_efc", "initial_efc", "monitoring_efc", "discharge_efc",
-    "cycles_quality", "energy_quality", "age_s", "current_age_s",
+    "cycles_quality", "energy_quality", "age_s", "current_age_s", "temperature_age_s",
+    "soc_bms_quality", "soc_bms_age_s", "soc_age_s", "gap_count", "gap_s",
+    "integrated_s", "charging_s", "discharging_s",
+}
+
+# Comparer les chiffres effectivement transmis, y compris en simulation.
+RESOLUTION = {
+    **dict.fromkeys(("soc", "soc_bms", "delta_soc", "spread",
+                     "voltage_V", "min_V", "max_V", "temperature_C"), Decimal("0.1")),
+    **dict.fromkeys(("power_W", "reported_W", "delta_mV"), Decimal("1")),
+    **dict.fromkeys(("cycles_efc", "initial_efc", "monitoring_efc", "discharge_efc"),
+                    Decimal("0.01")),
 }
 
 
@@ -26,7 +38,7 @@ class Publisher:
             check(field in GLOBAL if name == "global" else name in cfg.packs and field in PACK,
                   "Mesure Domoticz inconnue")
         if self.opts["enabled"]:
-            check(not set(self.opts["idx"].values()).intersection(range(90001, 90008)),
+            check(not set(self.opts["idx"].values()).intersection(range(90001, 90031)),
                   "Remplacer les IDX fictifs avant activation")
 
     def send(self, rows, t, client):
@@ -37,6 +49,9 @@ class Publisher:
             value = rows[name].get(key)
             if value is None:
                 continue
+            if key in RESOLUTION:
+                rounded = Decimal(str(value)).quantize(RESOLUTION[key], rounding=ROUND_HALF_UP)
+                value = format(rounded, "zf")  # supprimer le signe d'un zéro arrondi
             if idx in self.last:
                 stamp, old = self.last[idx]
                 changed = (value != old if isinstance(value, str) else
@@ -57,10 +72,6 @@ class Publisher:
 
 
 def threshold(key):
-    if key.endswith("_efc"):
-        return 0.0001
-    if key.endswith("_V"):
-        return 0.001
     if key.endswith("_Ah"):
         return 0.01
     if key.endswith("_s"):

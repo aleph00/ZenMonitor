@@ -1,4 +1,5 @@
 # Sur le serveur, copier dans /etc/zenmonitor/config.toml. Les chevrons indiquent des valeurs à remplacer.
+# Voir PARAMETRES.md pour toutes les options et les mesures Domoticz facultatives.
 [mqtt]
 host = "localhost"
 port = 1883
@@ -17,15 +18,14 @@ efficiency = 1.0
 confirmation_seconds = 30
 end_current_A = 2.0
 
-# Activer chaque champ seulement après vérification sur MQTT.
-# Les noms ci-dessous illustrent le format attendu.
+# totalVol a été observé en volts sur MQTT. Vérifier les autres champs avant activation.
 [fields]
+voltage = "totalVol"
+voltage_scale = 1.0
 # soc = "socLevel"           # % individuel
-# voltage = "totalVol"       # tension du pack
-# voltage_scale = 1.0        # multiplicateur vers V, obligatoire avec voltage
 # state = "state"            # 0 / 1 / 2
-# temperature = "maxTemp"    # décalage ci-dessous à vérifier
-# temperature_offset = -273.1
+temperature = "maxTemp"      # maximum individuel, MQTT 292.1 pour 19 °C selon la convention Zendure
+temperature_offset = -273.1  # vérifier sur le firmware local
 # calibration = "socStatus"  # 1 puis 0 au niveau appareil
 
 [packs.interne]
@@ -33,18 +33,24 @@ sn = "<interne>"
 nominal_capacity_Ah = 50
 effective_capacity_Ah = 50
 initial_cycles_efc = 0
+# initial_charged_Ah = 0
+# initial_discharged_Ah = 0
 
 [packs.extension_a]
 sn = "<extension_a>"
 nominal_capacity_Ah = 60
 effective_capacity_Ah = 60
 initial_cycles_efc = 0
+# initial_charged_Ah = 0
+# initial_discharged_Ah = 0
 
 [packs.extension_b]
 sn = "<extension_b>"
 nominal_capacity_Ah = 60
 effective_capacity_Ah = 60
 initial_cycles_efc = 0
+# initial_charged_Ah = 0
+# initial_discharged_Ah = 0
 
 [domoticz]
 enabled = false
@@ -52,12 +58,37 @@ debug = false  # true pour journaliser les messages, garder enabled = false pour
 reminder_seconds = 300
 min_interval_seconds = 10
 # IDX fictifs. Remplacer ou retirer chaque ligne avant activation.
+# power_W = tension × courant signé (+ charge, − décharge). reported_W reste non signé.
 [domoticz.idx]
 "interne.soc" = 90001
 "interne.quality" = 90002
-"extension_a.soc" = 90003
-"extension_b.soc" = 90004
-# Cycles EFC cumulés par batterie, historique initial compris.
 "interne.cycles_efc" = 90005
+"interne.soc_bms" = 90008
+"interne.soc_bms_quality" = 90025
+"interne.delta_soc" = 90011
+"interne.voltage_V" = 90014
+"interne.temperature_C" = 90028
+"interne.power_W" = 90017
+"interne.delta_mV" = 90020
+
+"extension_a.soc" = 90003
+"extension_a.quality" = 90023
 "extension_a.cycles_efc" = 90006
+"extension_a.soc_bms" = 90009
+"extension_a.soc_bms_quality" = 90026
+"extension_a.delta_soc" = 90012
+"extension_a.voltage_V" = 90015
+"extension_a.temperature_C" = 90029
+"extension_a.power_W" = 90018
+"extension_a.delta_mV" = 90021
+
+"extension_b.soc" = 90004
+"extension_b.quality" = 90024
 "extension_b.cycles_efc" = 90007
+"extension_b.soc_bms" = 90010
+"extension_b.soc_bms_quality" = 90027
+"extension_b.delta_soc" = 90013
+"extension_b.voltage_V" = 90016
+"extension_b.temperature_C" = 90030
+"extension_b.power_W" = 90019
+"extension_b.delta_mV" = 90022

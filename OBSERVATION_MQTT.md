@@ -114,8 +114,7 @@ champ pendant ces deux fenêtres ne prouve pas qu'il n'est jamais publié.
   26 %, aucune de `socLevel` individuel. Le GET montre pourtant deux
   packs à 27 %. Attendre un SoC frais par SN, même si cela retarde la
   reprise. Ne pas recopier le SoC global.
-- **Énergie DC.** Aucun `totalVol` sur MQTT. Le chemin et l'échelle
-  de la tension de pack restent à vérifier avant de calculer les Wh.
+- **Énergie DC.** Aucun `totalVol` sur MQTT pendant les deux fenêtres du 22 décembre.
   Aucun pack n'a fourni les deux extrêmes de tension de cellule.
 - **Charge et calibration.** Aucun courant positif, ni `state`,
   `packState`, `packNum` ou `socStatus` sur MQTT. Le GET indique une
@@ -125,3 +124,12 @@ La prochaine observation utile couvrira une variation naturelle du SoC,
 puis une période de charge et, lorsqu'elle se produira, une calibration.
 Conserver les indicateurs de rétention et les heures de réception.
 Ne déclencher aucun changement depuis ZenMonitor.
+
+## Complément du 23 décembre 2026 à 10 h 26 min 28 s
+
+Le démon a reçu `48.20` sur le champ MQTT individuel `totalVol` du
+pack interne. La valeur est déjà en volts. La configuration utilise
+`voltage = "totalVol"` et `voltage_scale = 1.0` pour les trois packs.
+Chaque tension reste attachée au SN qui l'a publiée. La réception sur
+le pack interne ne valide ni la présence ni la cadence des deux autres.
+La conversion en centièmes de volt concerne seulement le JSON brut.

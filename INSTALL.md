@@ -34,6 +34,21 @@ dans `requirements.txt`. Aucune installation Python avec pip n'est nécessaire.
 
 ## Préparer l'exécutable
 
+Avec l'archive de distribution et son fichier de contrôle dans un répertoire
+vide, vérifier l'intégrité puis extraire les fichiers avant l'installation.
+
+```sh
+sha256sum -c zenmonitor-1.0.0-mageia10.tar.gz.sha256 &&
+tar -xzf zenmonitor-1.0.0-mageia10.tar.gz &&
+./dist/zenmonitor --version
+```
+
+Le résultat attendu est `ZenMonitor 1.0.0`. Continuer avec la première
+installation ou la mise à jour. Pour vérifier la version déjà installée,
+utiliser `/opt/zenmonitor/bin/zenmonitor --version` à partir de la version 1.0.0.
+
+### Construction depuis les sources
+
 Depuis la racine des sources, avec un compte ordinaire, construire et
 vérifier l'archive Python exécutable. Ces commandes restent hors réseau.
 
@@ -42,6 +57,10 @@ vérifier l'archive Python exécutable. Ces commandes restent hors réseau.
 /usr/bin/python3 build.py
 ./dist/zenmonitor -c config.example.toml check
 ```
+
+L'option `/usr/bin/python3 build.py --release` construit aussi la distribution
+et son fichier SHA-256 dans `dist/`. Le paquet ne contient que les fichiers
+explicitement listés dans `build.py`. Le seul TOML inclus est `config.example.toml`.
 
 L'exécutable contient les modules de ZenMonitor uniquement. Il appelle
 `/usr/bin/python3 -I` et charge Paho depuis le système. Si la construction
@@ -87,6 +106,12 @@ Vérifier la lecture de la configuration par le compte de service et l'unité
 avant activation. La commande `check` contrôle la structure du fichier.
 Elle ne vérifie ni les SN sur le réseau ni la connexion MQTT.
 
+En cas d'erreur de syntaxe TOML, `check` indique le fichier, la ligne,
+la colonne et le motif sans reproduire la ligne privée. Dans
+`[domoticz.idx]`, chaque clé active exige un entier positif unique.
+Si un IDX manque encore, commenter la ligne entière avec `#`.
+Une ligne telle que `"interne.soc_bms" =` est invalide, même en simulation.
+
 ```sh
 sudo -u zenmonitor /opt/zenmonitor/bin/zenmonitor -c /etc/zenmonitor/config.toml check
 sudo systemd-analyze verify /etc/systemd/system/zenmonitor.service
@@ -102,6 +127,36 @@ chaque pack. Les diagnostics de `status` correspondent au dernier instantané,
 actualisé par défaut toutes les 60 secondes.
 
 ## Mise à jour
+
+La [référence des paramètres](PARAMETRES.md) indique les valeurs par
+défaut et les clés disponibles, y compris les mesures facultatives absentes
+de `config.example.toml`.
+
+La configuration existante reste utilisable. Pour ajouter les mesures,
+fusionner les clés voulues de `[domoticz.idx]` dans la section existante
+du fichier privé. Conserver les anciens IDX et les paramètres des packs.
+Les IDX 90001 à 90030 sont réservés aux essais en simulation.
+Sur une installation existante, activer `voltage = "totalVol"` et
+`voltage_scale = 1.0` dans `[fields]` pour lire les tensions MQTT en volts.
+Pour obtenir une puissance négative en décharge, remplacer le suffixe
+`.reported_W` par `.power_W` dans les trois clés de `[domoticz.idx]`
+en conservant les numéros des IDX. Les anciennes valeurs déjà historisées
+restent non signées.
+Pour les [températures des batteries](UTILISATION.md#températures-des-batteries),
+configurer `temperature` et `temperature_offset` ensemble et associer les
+trois clés `temperature_C` aux IDX des capteurs de température Domoticz.
+Dans `[domoticz]`, `enabled = true` active tous les IDX renseignés.
+Un changement de configuration seul nécessite de vérifier le fichier avec
+`check`, puis de redémarrer le service. L'exécutable qui signale déjà
+`MQTT totalVol observé` prend en charge ce réglage.
+Vérifier la [disponibilité des mesures sur MQTT](UTILISATION.md#comparaison-des-soc-et-transition-depuis-http)
+avant de retirer une lecture HTTP externe ou de réutiliser son IDX.
+
+La nouvelle version reprend les anciens instantanés. Les compteurs de durée
+et d'interruptions commencent à la mise à jour, sans reconstituer la nuit
+précédente. Les Ah, Wh et EFC sont conservés. Le redémarrage applique la
+règle habituelle de reprise du SoC par SN. Pour revenir à l'ancien exécutable,
+garder une copie de l'état antérieur, car il ne connaît pas les nouveaux champs.
 
 Préparer le nouvel exécutable comme ci-dessus. Arrêter proprement le service
 pour enregistrer les compteurs. Conserver la configuration et tout le contenu

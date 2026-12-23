@@ -44,6 +44,17 @@ def main():
         example = example.replace("localhost", "127.0.0.1").replace("1883", str(port))
         example = example.replace('"/var/lib/zenmonitor/state.json"', f'"{state}"').replace("# soc =", "soc =")
         example = example.replace("checkpoint_seconds = 60", "checkpoint_seconds = 0.3")
+        example = example.split("[domoticz]")[0] + """
+[domoticz]
+enabled = true
+[domoticz.idx]
+"interne.soc" = 1
+"interne.soc_bms" = 2
+"interne.voltage_V" = 3
+"interne.power_W" = 4
+"interne.delta_mV" = 5
+"interne.temperature_C" = 6
+"""
         for alias in ("appareil", "interne", "extension_a", "extension_b"):
             example = example.replace(f"<{alias}>", alias)
         assert str(state) in example
@@ -53,7 +64,15 @@ def main():
             time.sleep(0.3)
             assert broker.poll() is None
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+            received = {}
+
+            def receive(client, userdata, msg):
+                row = json.loads(msg.payload)
+                received[row["idx"]] = row["svalue"]
+
+            client.on_message = receive
             client.connect("127.0.0.1", port)
+            client.subscribe("domoticz/in")
             client.loop_start()
             try:
                 def publish(key, value):
@@ -66,14 +85,22 @@ def main():
                     publish("batcur", "-3.4")
                     out, _ = obs.communicate(timeout=5)
                     assert '"payload": "-3.4"' in out and not state.exists(), out
+                    assert not received
                 for run in range(2):
                     with process(*command, "run") as daemon:
                         wait_until(lambda: state.exists() and not json.loads(state.read_text())["clean"])
                         time.sleep(0.4)
                         publish("socLevel", "55")
                         if run == 0:
+                            publish("totalVol", "48.20")
+                            publish("power", "165.4")
+                            publish("minVol", "3.21")
+                            publish("maxVol", "3.24")
+                            publish("maxTemp", "292.1")
                             publish("batcur", "-3.4")
-                            time.sleep(0.25)
+                            wait_until(lambda: len(received) == 6)
+                            assert received == {1: "55.0", 2: "55.0", 3: "48.2",
+                                                4: "-164", 5: "30", 6: "19.0"}, received
                             publish("batcur", "0")
                         time.sleep(0.5)
                         assert daemon.poll() is None
@@ -88,7 +115,7 @@ def main():
             finally:
                 client.disconnect()
                 client.loop_stop()
-    print("OK : observation, mesure, checkpoint, SIGTERM et reprise sur Mosquitto local")
+    print("OK : observation, deux SoC, tension, puissance, écart cellule, température, checkpoint, SIGTERM et reprise sur Mosquitto local")
 
 
 if __name__ == "__main__":

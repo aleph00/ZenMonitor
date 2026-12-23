@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import time
 
+from . import __version__
 from .config import check, load
 from .domoticz import Publisher
 from .monitor import Fleet
@@ -15,6 +16,7 @@ from .telemetry import Decoder
 
 def main():
     parser = argparse.ArgumentParser(prog="zenmonitor", description="Diagnostic passif Zendure")
+    parser.add_argument("--version", action="version", version=f"ZenMonitor {__version__}")
     parser.add_argument("-c", "--config", default="config.toml")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("check", help="valider la configuration hors ligne")
@@ -65,7 +67,7 @@ def main():
             pack = fleet.batteries[args.alias]
             check(pack.s.remaining is not None, "Pack non initialisé")
             pack.reset(date, "manual", comment=args.reason)
-            saved["packs"][cfg.packs[args.alias].sn] = pack.snapshot(0)
+            saved["packs"][cfg.packs[args.alias].sn] = pack.snapshot(0, date)
             saved["diagnostics"] = fleet.diagnostics(0, date)
             store.save(saved)
             logging.info("Recalage local consigné pour %s", args.alias)

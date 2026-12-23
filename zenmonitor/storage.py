@@ -59,6 +59,19 @@ class Storage:
                           and all(number(p[k]) and p[k] >= 0 for k in
                                   ("efc", "charged", "discharged", "wh_in", "wh_out")),
                           "État de pack invalide")
+                    check(all(number(p.get(k, 0)) and p.get(k, 0) >= 0 for k in
+                              ("integrated_s", "charging_s", "discharging_s", "gap_s"))
+                          and type(p.get("gap_count", 0)) is int and p.get("gap_count", 0) >= 0
+                          and (p.get("soc_date") is None or number(p["soc_date"])),
+                          "Durées ou date de SoC invalides")
+                    for key in ("open_gap", "last_gap"):
+                        gap = p.get(key, {})
+                        check(isinstance(gap, dict) and (not gap or (
+                            gap["cause"] in ("timeout", "disconnect", "invalid")
+                            and number(gap["started"]) and number(gap["current_A"])
+                            and number(gap["elapsed_s"]) and gap["elapsed_s"] >= 0
+                            and (key == "open_gap" or number(gap["ended"])))),
+                            "Interruption invalide")
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 if path == self.backup or not self.backup.exists():
                     raise ValueError("État illisible, reprise manuelle requise") from error

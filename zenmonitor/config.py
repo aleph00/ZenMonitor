@@ -47,9 +47,39 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def toml_error(error, source):
+    # Certains messages de tomllib contiennent des clés privées. Ne reprendre
+    # que la position et un motif connu, y compris sous Python 3.11 à 3.13.
+    message = str(error)
+    position = re.search(r"\(at line (\d+), column (\d+)\)$", message)
+    if position:
+        line, column = position.groups()
+    else:
+        line = source.count("\n") + 1
+        column = len(source.rpartition("\n")[2]) + 1
+    reasons = {
+        "Invalid value": "valeur absente ou invalide après =",
+        "Cannot overwrite": "clé déjà définie ou en conflit",
+        "Cannot declare": "section déclarée plusieurs fois",
+        "Expected '='": "signe = attendu après la clé",
+        "Expected ']'": "crochet fermant manquant",
+        "Unterminated string": "chaîne non terminée",
+        "Illegal character": "caractère interdit ou guillemet manquant",
+        "Expected newline": "texte inattendu après la valeur",
+        "Invalid initial character": "nom de clé invalide",
+        "Unescaped": "séquence d'échappement invalide",
+    }
+    reason = next((hint for prefix, hint in reasons.items() if message.startswith(prefix)),
+                  "syntaxe invalide")
+    return f"TOML ligne {line}, colonne {column} — {reason}"
+
+
 def load(path):
-    with Path(path).open("rb") as stream:
-        raw = tomllib.load(stream)
+    source = Path(path).read_bytes().decode("utf-8").replace("\r\n", "\n")
+    try:
+        raw = tomllib.loads(source)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"{path} — {toml_error(error, source)}") from None
     mqtt, fields = raw["mqtt"], raw.get("fields", {})
     opts = Monitor(**raw.get("monitor", {}))
     packs = {name: Pack(**p) for name, p in raw["packs"].items()}

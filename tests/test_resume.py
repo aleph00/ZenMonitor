@@ -127,7 +127,7 @@ class Resume(unittest.TestCase):
         self.assertEqual(c.s.quality, "uncertain")
 
     def test_disconnect(self):
-        self.f.disconnect()
+        self.f.disconnect(60, 60)
         self.f.receive("interne", "current_A", 4, 61, 61)
         self.assertAlmostEqual(self.f.batteries["interne"].s.charged, .1)
         summary = self.f.diagnostics(61, 61)["global"]

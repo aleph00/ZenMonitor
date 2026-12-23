@@ -13,6 +13,7 @@ config.*.toml
 *.bak
 *.tmp
 *.pcap*
+chart*.csv
 captures/
 private/
 state/

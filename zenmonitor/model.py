@@ -1,6 +1,7 @@
 """Comptage par SN. Les temps t sont monotones, les dates persistées sont Unix."""
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
+import logging
 
 from .config import check, number
 
@@ -22,6 +23,14 @@ class State:
     energy_seen: bool = False
     energy_gap: bool = False
     cycle_gap: bool = False
+    soc_date: float | None = None
+    integrated_s: float = 0
+    charging_s: float = 0
+    discharging_s: float = 0
+    gap_count: int = 0
+    gap_s: float = 0
+    open_gap: dict = field(default_factory=dict)
+    last_gap: dict = field(default_factory=dict)
     last: dict = field(default_factory=dict)
     last_reset: dict = field(default_factory=dict)
     changes: list = field(default_factory=list)
@@ -37,8 +46,10 @@ class State:
 
 
 class Battery:
-    def __init__(self, pack, opts, saved, date, interrupted=False):
+    def __init__(self, pack, opts, saved, date, interrupted=False, name="pack"):
         self.opts = opts
+        self.name = name
+        self.gap_tick = None
         if saved:
             data = deepcopy(saved)
             data.pop("soc_est_percent", None)  # toujours recalculé depuis les Ah
@@ -46,7 +57,8 @@ class Battery:
         else:
             self.s = State(pack.effective_capacity_Ah)
         s = self.s
-        for key in ("capacity", "charged", "discharged", "wh_in", "wh_out", "efc"):
+        for key in ("capacity", "charged", "discharged", "wh_in", "wh_out", "efc",
+                    "integrated_s", "charging_s", "discharging_s", "gap_s", "gap_count"):
             check(number(getattr(s, key)) and getattr(s, key) >= 0, "Compteur invalide")
         check(s.capacity > 0 and (s.remaining is None or number(s.remaining)), "Charge invalide")
         if s.capacity != pack.effective_capacity_Ah:
@@ -68,14 +80,39 @@ class Battery:
         self.full_since = None
         self.confirmed = False
         if interrupted and saved:
-            self.gap()
+            self.invalidate()
 
-    def gap(self):
+    def invalidate(self):
         self.s.quality = "uncertain"
         self.s.cycle_gap = self.s.energy_gap = True
         self.cursor = self.full_since = None
         self.confirmed = False
         self.live.pop("current_A", None)
+
+    def gap(self, t, date, cause):
+        s = self.s
+        # L'intervalle écarté commence au dernier courant, avant la détection.
+        if self.cursor is not None and not s.open_gap:
+            stamp, amps = self.live["current_A"]
+            s.gap_count += 1
+            s.gap_s += t - stamp
+            s.open_gap = dict(started=s.last["current_A"]["date"], cause=cause,
+                              current_A=amps, elapsed_s=t - stamp)
+            self.gap_tick = t
+            s.audit(date, "gap_start", **s.open_gap)
+            logging.info("%s, début interruption (%s), dernier courant %g A à %.3f",
+                         self.name, cause, amps, s.open_gap["started"])
+        self.invalidate()
+
+    def end_gap(self, date):
+        s = self.s
+        duration = s.open_gap["elapsed_s"]
+        s.last_gap = dict(**s.open_gap, ended=date)
+        s.audit(date, "gap_end", **s.last_gap)
+        logging.info("%s, fin interruption (%s), %.3f s écartées",
+                     self.name, s.open_gap["cause"], duration)
+        s.open_gap = {}
+        self.gap_tick = None
 
     def fresh(self, key, t):
         if key not in self.live:
@@ -84,12 +121,19 @@ class Battery:
         limit = self.opts.soc_fresh_seconds if key == "soc_bms" else self.opts.max_hold_seconds
         return value if 0 <= t - stamp <= limit else None
 
-    def expire(self, t):
+    def expire(self, t, date):
+        if self.s.open_gap:
+            # Après reprise, conserver le temps observé sans compter l'arrêt.
+            if self.gap_tick is not None:
+                elapsed = t - self.gap_tick
+                self.s.open_gap["elapsed_s"] += elapsed
+                self.s.gap_s += elapsed
+            self.gap_tick = t
         if "current_A" in self.live and self.fresh("current_A", t) is None:
-            self.gap()
+            self.gap(t, date, "timeout")
 
-    def snapshot(self, t):
-        self.expire(t)
+    def snapshot(self, t, date):
+        self.expire(t, date)
         data = asdict(self.s)
         data["soc_est_percent"] = self.s.soc
         for key, sample in data["last"].items():
@@ -104,6 +148,7 @@ class Battery:
             if s.remaining is not None:
                 s.cycle_gap = s.energy_gap = True
             s.remaining = s.capacity * soc / 100
+            s.soc_date = date
             s.quality = "uncalibrated"
         elif not self.previous.get("fresh") or not 0 <= date - self.previous["date"] <= self.opts.soc_fresh_seconds:
             s.quality = "uncertain"
@@ -113,6 +158,7 @@ class Battery:
         s = self.s
         s.last_reset = s.audit(date, reason, old=s.soc, new=100, **proof)
         s.remaining = s.capacity
+        s.soc_date = date
         s.quality = "valid" if reason == "calibration" else "uncalibrated"
         self.cursor = None  # ne jamais traverser le point de recalage
         self.full_since = None
@@ -130,12 +176,21 @@ class Battery:
             self.pending_wh += voltage * current * (t - self.cursor) / 3600
         self.cursor = t
 
-    def current(self, t):
+    def current(self, t, date):
         s = self.s
+        if s.open_gap:
+            self.end_gap(date)
         if self.cursor is not None:
             # Maintien de la valeur précédente entre deux courants frais.
             start, amps = self.live["current_A"]
-            ah = amps * (t - start) / 3600
+            seconds = t - start
+            s.integrated_s += seconds
+            if amps > 0:
+                s.charging_s += seconds
+            elif amps < 0:
+                s.discharging_s += seconds
+            s.soc_date = date
+            ah = amps * seconds / 3600
             s.charge_seen |= t > start
             s.charged += max(ah, 0)
             s.discharged += max(-ah, 0)
@@ -155,16 +210,16 @@ class Battery:
         self.pending_gap = False
 
     def receive(self, key, value, t, date, calibrating=False, source="mqtt"):
-        self.expire(t)
+        self.expire(t, date)
         if value is None:
-            self.live.pop(key, None)
             if key == "current_A":
-                self.gap()
+                self.gap(t, date, "invalid")
             elif key == "soc_bms":
                 self.full_since = None
                 self.confirmed = False
             elif key == "voltage_V":
                 self.pending_gap = True
+            self.live.pop(key, None)
             return
         if key == "soc_bms":
             if not self.ready:
@@ -177,21 +232,39 @@ class Battery:
                 self.full_since = None
                 self.confirmed = False
         elif key == "current_A" and self.ready:
-            self.current(t)
+            self.current(t, date)
         elif key == "voltage_V":
             self.stage_energy(t)
         self.live[key] = (t, value)
         self.s.last[key] = dict(value=value, date=date, source=source)
 
     def diagnostics(self, t, date):
-        self.expire(t)
+        self.expire(t, date)
         s = self.s
         row = {key: self.fresh(key, t) for key in self.live}
         amps = row.get("current_A")
         volts = row.get("voltage_V")
         bms = row.get("soc_bms")
-        active = self.ready and amps is not None
+        active = self.ready and amps is not None and not s.open_gap
         row["quality"] = s.quality if active else "uncertain"
+        row["soc_bms_quality"] = ("fresh" if bms is not None else
+                                  "stale" if "soc_bms" in s.last else "missing")
+        row.update(integrated_s=s.integrated_s, charging_s=s.charging_s,
+                   discharging_s=s.discharging_s, gap_count=s.gap_count,
+                   gap_s=s.gap_s, gap_active=bool(s.open_gap))
+        if s.open_gap or s.last_gap:
+            row["last_gap"] = dict(s.open_gap or s.last_gap)
+        # Valeurs historiques distinctes des clés temps réel publiables.
+        if s.remaining is not None:
+            row["last_soc"] = s.soc
+            if s.soc_date is not None:
+                row["last_soc_date"] = s.soc_date
+                row["soc_age_s"] = max(0, date - s.soc_date)
+        if "soc_bms" in s.last:
+            sample = s.last["soc_bms"]
+            row.update(last_soc_bms=sample["value"], last_soc_bms_date=sample["date"],
+                       soc_bms_age_s=max(0, date - sample["date"]),
+                       soc_bms_source=sample.get("source"))
         if s.charge_seen or s.initial_cycles:
             row["cycles_efc"] = s.initial_cycles + s.efc
             row["initial_efc"] = s.initial_cycles
@@ -209,7 +282,13 @@ class Battery:
         if s.last:
             row["age_s"] = max(0, date - max(x["date"] for x in s.last.values()))
         if "current_A" in s.last:
+            row["last_current_A"] = s.last["current_A"]["value"]
+            row["last_current_date"] = s.last["current_A"]["date"]
             row["current_age_s"] = max(0, date - s.last["current_A"]["date"])
+        if "temperature_C" in s.last:
+            sample = s.last["temperature_C"]
+            row.update(last_temperature_C=sample["value"], last_temperature_date=sample["date"],
+                       temperature_age_s=max(0, date - sample["date"]))
         if active:
             row["soc"] = s.soc
             if bms is not None:

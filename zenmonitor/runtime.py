@@ -22,7 +22,7 @@ def replay(cfg, lines):
         check(number(row["t"]) and row["t"] >= t, f"Temps invalide à la ligne {i}")
         t = row["t"]
         if row.get("event") == "disconnect":
-            fleet.disconnect()
+            fleet.disconnect(t, t)
             continue
         check(row["name"] in {*cfg.packs, "global"}, f"Alias inconnu à la ligne {i}")
         topic = decoder.replay_topic(row["name"], row["field"])
@@ -116,7 +116,7 @@ def run(cfg, store=None, duration=None):
                 online = False
                 logging.warning("Déconnexion MQTT")
                 if store:
-                    fleet.disconnect()
+                    fleet.disconnect(t, date)
                     publisher.last.clear()
                     next_save = t
                 else:

@@ -1,6 +1,7 @@
 """Entrées en lecture seule. Les valeurs MQTT ne suivent pas le codage HTTP."""
 import http.client
 import json
+import logging
 import re
 import time
 from collections import Counter
@@ -39,6 +40,7 @@ def startup_soc(host, timeout):
 class Decoder:
     def __init__(self, cfg):
         self.routes = {}
+        self.unverified = {}
         self.device = cfg.mqtt["device"]
         self.packs = {p.sn: name for name, p in cfg.packs.items()}
         fields = cfg.fields
@@ -55,6 +57,9 @@ class Decoder:
         add(self.device, "electricLevel", "soc_bms", 0, 100)
         add(self.device, fields.get("calibration"), "calibration", 0, 1)
         for sn in self.packs:
+            for option, field in (("soc", "socLevel"), ("voltage", "totalVol")):
+                if option not in fields:
+                    self.unverified[f"Zendure/sensor/{sn}/{sn}_{field}"] = option
             add(sn, "batcur", "current_A", -200, 200)
             add(sn, "power", "reported_W", 0, 10000)
             add(sn, "minVol", "min_V", 0.1, 5)
@@ -67,7 +72,17 @@ class Decoder:
             add(sn, fields.get("state"), "state", 0, 2)
 
     def decode(self, topic, payload, retained=False):
-        if retained or topic not in self.routes:
+        if retained:
+            return None
+        if topic not in self.routes:
+            # Signaler une piste par pack sans adopter d'unité non vérifiée.
+            if topic in self.unverified:
+                raw = payload if isinstance(payload, bytes) else str(payload).encode()
+                row = self.observe(topic, raw, False)
+                if row:
+                    logging.info("%s, MQTT %s observé (%s), vérifier l'unité avant "
+                                 "d'activer fields.%s", row["name"], row["field"],
+                                 row["payload"], self.unverified.pop(topic))
             return None
         name, key, low, high, scale, offset = self.routes[topic]
         try:

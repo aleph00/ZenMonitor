@@ -1,8 +1,12 @@
 # ZenMonitor — cahier des charges
 
+**[Version 1.0.0](CHANGELOG.md)** · [Installation sur Mageia 10](INSTALL.md) · [Guide d'utilisation](UTILISATION.md)
+
 Projet de démon Python de surveillance **strictement passive** de trois batteries Zendure (SolarFlow 2400 AC+ avec sa batterie intégrée et deux AB3000L), avec publication des diagnostics dans Domoticz.
 
-**Première version de diagnostic.** Voir [l’installation sur le serveur domotique Mageia 10](INSTALL.md), le [guide d’utilisation](UTILISATION.md) et le [rapport d'observation MQTT](OBSERVATION_MQTT.md). Les champs MQTT non confirmés sont désactivés dans l'exemple, notamment la tension de pack et le statut de calibration.
+**[Référence des paramètres et capteurs Domoticz](PARAMETRES.md)** — [34 mesures par batterie](PARAMETRES.md#mesures-par-batterie), [8 mesures globales](PARAMETRES.md#mesures-globales) et [réglages TOML](PARAMETRES.md#réglages-toml).
+
+Le [rapport d'observation MQTT](OBSERVATION_MQTT.md) détaille les unités vérifiées. L'exemple décode `totalVol` MQTT directement en volts. Le SoC individuel MQTT et le statut de calibration restent désactivés en attendant confirmation.
 
 ## 1. Objectifs et contraintes
 
@@ -53,6 +57,7 @@ Pour chaque pack, maintenir un état persistant indépendant : charge_remaining_
 - Garder des cumuls indépendants Ah_en_charge, Ah_en_décharge, Wh_en_charge et Wh_en_décharge.
 - Durées déterminées avec une horloge monotone en fonctionnement ; horodatages civils conservés pour historique. Définir une règle explicite d'intégration entre changements de courant. Un courant inchangé et un flux MQTT défaillant sont deux situations différentes.
 - Au-delà d'un délai configurable sans donnée assez fraîche (max_hold_seconds), **arrêter l'extrapolation** et signaler un trou de télémétrie. Ne pas inventer une énergie consommée pendant une interruption ou lors d'un redémarrage.
+- Mesurer par pack le temps intégré, dont charge et décharge, et le nombre et la durée des interruptions. Journaliser début, motif, dernier courant valide et fin. En veille, conserver dans `status` les dernières estimations et mesures datées en les distinguant des données fraîches.
 - Qualité de l'estimation : uncalibrated (basée provisoirement sur le BMS Zendure), valid (recalage à pleine charge confirmée puis intégration continue), uncertain (perte de mesure, interruption, incohérence). La qualité est suivie par pack.
 
 Ne **jamais** écraser continuellement le SoC intégré avec socLevel : l'objectif est précisément d'observer les écarts entre ces deux estimations.
@@ -127,6 +132,8 @@ Exposer également EFC_discharge = discharged_Ah / effective_capacity_Ah pour di
 - Les trous de mesure entraînent une incertitude sur le nombre réel de cycles.
 
 ## 7. Export Domoticz et diagnostic
+
+Chaque pack dispose de deux IDX distincts pour le SoC intégré et le SoC Zendure. Leur écart en points utilise uniquement des données disponibles ensemble. Voir le [guide de transition depuis les lectures HTTP](UTILISATION.md#comparaison-des-soc-et-transition-depuis-http).
 
 Par pack, prévoir au minimum : SoC intégré, SoC Zendure, écart en points, courant signé A, tension V, puissance DC signée W, température °C, tensions cellule min/max et écart mV, état charge/décharge/veille, Ah/Wh cumulés, cycles EFC, qualité de la mesure et âge de la dernière donnée.
 

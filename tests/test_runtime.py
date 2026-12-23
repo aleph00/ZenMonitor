@@ -19,7 +19,7 @@ class Runtime(unittest.TestCase):
         f = Fleet(self.cfg, None, 0)
         with self.assertLogs(level="WARNING"):
             read_startup(f, Monitor(solarflow_host="localhost"))
-        f.disconnect()
+        f.disconnect(0, 0)
         f.receive("interne", "soc_bms", 21, 1, 1)
         get.assert_called_once()
         self.assertTrue(f.batteries["interne"].ready)
@@ -109,10 +109,47 @@ class Runtime(unittest.TestCase):
         with self.assertLogs("zenmonitor.domoticz", level="DEBUG") as log:
             pub.send(rows, 0, None)
         self.assertEqual(log.records[0].getMessage(),
-                         'domoticz/in {"idx": 90005, "nvalue": 0, "svalue": "152.378"}')
+                         'domoticz/in {"idx": 90005, "nvalue": 0, "svalue": "152.38"}')
         self.cfg.domoticz["enabled"] = True
         with self.assertRaisesRegex(ValueError, "IDX fictifs"):
             Publisher(self.cfg)
+
+    def test_mqtt_precision(self):
+        samples = {
+            "interne.soc": (12.95675, "13.0"), "interne.soc_bms": (9, "9.0"),
+            "interne.delta_soc": (-0.04, "0.0"), "global.spread": (1.25, "1.3"),
+            "global.soc": (12.0317, "12.0"), "global.power_W": (-165.5, "-166"),
+            "interne.voltage_V": (48.65, "48.7"), "interne.min_V": (3.21, "3.2"),
+            "interne.max_V": (3.24, "3.2"), "interne.delta_mV": (29.999999, "30"),
+            "interne.power_W": (-0.3, "0"), "interne.reported_W": (165.7, "166"),
+            "interne.cycles_efc": (0.05261846, "0.05"), "interne.initial_efc": (7, "7.00"),
+            "interne.monitoring_efc": (0.005, "0.01"), "interne.discharge_efc": (0.1026, "0.10"),
+            "interne.current_A": (-3.47, "-3.47"), "interne.charged_Ah": (0.128529, "0.128529"),
+        }
+        client = Mock()
+        client.publish.return_value.rc = 0
+        indices = {path: i for i, path in enumerate(samples, 1)}
+        self.cfg.domoticz.update(enabled=True, idx=indices)
+        rows = {"interne": {}, "global": {}}
+        for path, (value, _) in samples.items():
+            name, key = path.split(".")
+            rows[name][key] = value
+        Publisher(self.cfg).send(rows, 0, client)
+        messages = [json.loads(call.args[1]) for call in client.publish.call_args_list]
+        self.assertEqual({m["idx"]: m["svalue"] for m in messages},
+                         {idx: samples[path][1] for path, idx in indices.items()})
+        self.assertEqual(rows["interne"]["cycles_efc"], 0.05261846)
+
+    def test_rounded_changes_and_reminders(self):
+        self.cfg.domoticz.update(enabled=True, idx={"interne.cycles_efc": 42})
+        client = Mock()
+        client.publish.return_value.rc = 0
+        pub = Publisher(self.cfg)
+        for t, value in [(0, .051), (12, .05499), (24, .055), (30, .065),
+                         (35, .065), (334, .071), (335, .071)]:
+            pub.send({"interne": {"cycles_efc": value}}, t, client)
+        self.assertEqual([json.loads(call.args[1])["svalue"] for call in client.publish.call_args_list],
+                         ["0.05", "0.06", "0.07", "0.07"])
 
     def test_cycle_totals_per_pack(self):
         client = Mock()

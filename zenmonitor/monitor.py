@@ -14,13 +14,13 @@ class Fleet:
               "Les SN configurés diffèrent de l'état sauvegardé")
         interrupted = saved and (not saved["clean"] or
                                  not 0 <= date - saved["date"] <= self.opts.max_hold_seconds)
-        self.batteries = {name: Battery(p, self.opts, prior.get(p.sn), date, interrupted)
+        self.batteries = {name: Battery(p, self.opts, prior.get(p.sn), date, interrupted, name)
                           for name, p in cfg.packs.items()}
         self.global_live = {}
         self.calibration_start = None
 
     def snapshot(self, t, date, clean=False):
-        packs = {self.ids[name]: b.snapshot(t) for name, b in self.batteries.items()}
+        packs = {self.ids[name]: b.snapshot(t, date) for name, b in self.batteries.items()}
         return dict(version=1, date=date, clean=clean, packs=packs,
                     diagnostics=self.diagnostics(t, date))
 
@@ -31,11 +31,12 @@ class Fleet:
                 b.receive("soc_bms", values[sn], t, date, source="http")
                 logging.info("%s, reprise HTTP (%s)", name, b.s.quality)
 
-    def disconnect(self):
+    def disconnect(self, t, date):
         self.global_live.clear()
         self.calibration_start = None
         for b in self.batteries.values():
-            b.gap()
+            b.expire(t, date)
+            b.gap(t, date, "disconnect")
             b.live.clear()
 
     def receive(self, name, key, value, t, date):
@@ -62,7 +63,7 @@ class Fleet:
         if self.calibration_start is None:
             return
         for name, b in self.batteries.items():
-            b.expire(t)
+            b.expire(t, date)
             amps = b.fresh("current_A", t)
             if (value == 0 and b.confirmed and b.fresh("soc_bms", t) == 100
                     and t - b.live["soc_bms"][0] <= self.opts.max_hold_seconds

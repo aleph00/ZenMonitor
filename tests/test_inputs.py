@@ -17,11 +17,34 @@ class Inputs(unittest.TestCase):
             self.assertIsNone(self.d.decode(self.topic, value)[2])
         self.assertIsNone(self.d.decode(self.topic.replace("<interne>", "<extension_a>", 1), "1"))
 
-    def test_optional(self):
+    def test_mqtt_voltage_in_volts(self):
+        for name in self.cfg.packs:
+            topic = self.d.replay_topic(name, "totalVol")
+            self.assertEqual(self.d.decode(topic, b"48.20"), (name, "voltage_V", 48.2))
+            self.assertIsNone(self.d.decode(topic, b"48.20", True))
+            self.assertIsNone(self.d.decode(topic, b"4820")[2])
+
+    def test_optional_voltage_scale(self):
+        self.cfg.fields.clear()
         topic = self.d.replay_topic("extension_a", "totalVol")
-        self.assertIsNone(self.d.decode(topic, "4860"))
+        self.assertIsNone(Decoder(self.cfg).decode(topic, "4860"))
         self.cfg.fields.update(voltage="totalVol", voltage_scale=0.01)
         self.assertAlmostEqual(Decoder(self.cfg).decode(topic, "4860")[2], 48.6)
+
+    def test_unverified_fields_are_only_reported_once_per_pack(self):
+        self.cfg.fields.clear()
+        self.d = Decoder(self.cfg)
+        with self.assertLogs(level="INFO") as logs:
+            for name in ("interne", "extension_a"):
+                for field, raw in (("totalVol", b"48.6"), ("socLevel", b"52")):
+                    topic = self.d.replay_topic(name, field)
+                    for payload, retained in ((raw, True), (b"secret", False),
+                                              (raw, False), (raw, False)):
+                        self.assertIsNone(self.d.decode(topic, payload, retained))
+        self.assertEqual(len(logs.records), 4)
+        self.assertIn("interne, MQTT totalVol observé (48.6)", logs.output[0])
+        self.assertIn("extension_a, MQTT socLevel observé (52)", logs.output[3])
+        self.assertNotIn("<", "".join(logs.output))
 
     def test_observe(self):
         row = self.d.observe(self.topic, b"-3.4", True)
